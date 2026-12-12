@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://civicpulse-vijayawada.vercel.app/sitemap.xml
+Sitemap: https://civicpulse-ai-gamma.vercel.app/sitemap.xml
