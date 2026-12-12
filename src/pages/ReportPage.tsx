@@ -2,107 +2,406 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowRight,
-  Building2,
   Camera,
   CheckCircle2,
-  Crosshair,
-  GitMerge,
-  Loader2,
-  Lock,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Image as ImageIcon,
+  LogIn,
   MapPin,
   Mic,
+  MicOff,
   RotateCcw,
+  Send,
   ShieldAlert,
   Sparkles,
   Upload,
+  UserPlus,
 } from 'lucide-react';
-import {
-  CategoryBadge,
-  SeverityBadge,
-  StatusBadge,
-} from '../components/Badges';
+import { CategoryIcon } from '../components/Badges';
 import { LeafletMap } from '../components/LeafletMap';
-import { VoiceRecorder } from '../components/VoiceRecorder';
-import { SAMPLE_UPLOAD_SCENES, VIJAYAWADA_CENTER } from '../data/mock';
+import { VIJAYAWADA_CENTER } from '../data/mock';
 import { useAuth } from '../hooks/useAuth';
 import { submitComplaint } from '../lib/api';
-import type { AIAnalysisResult } from '../types/civic';
+import type { AIAnalysisResult, IssueCategory } from '../types/civic';
 
-const ANALYSIS_STEPS = [
-  'Uploading',
-  'Analyzing photo',
-  'Checking duplicates',
-  'Prioritizing',
+type LangCode = 'en' | 'hi' | 'te';
+
+const LANG_STORAGE_KEY = 'civicpulse_report_lang';
+const PENDING_REPORT_KEY = 'civicpulse_pending_report';
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike extends Event {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstance extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
+
+interface WindowWithSpeech extends Window {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+}
+
+interface ReportStrings {
+  pageTitle: string;
+  takePhoto: string;
+  chooseGallery: string;
+  previewAlt: string;
+  sendBtn: string;
+  retakeBtn: string;
+  allowLocationLine: string;
+  allowLocationBtn: string;
+  tapMapHint: string;
+  addNoteToggle: string;
+  notePlaceholder: string;
+  speakBtn: string;
+  listeningBtn: string;
+  micUnsupported: string;
+  stepSending: string;
+  stepChecking: string;
+  stepDone: string;
+  duplicateMsg: string;
+  needsReviewMsg: string;
+  fallbackSavedMsg: string;
+  trackBtn: string;
+  reportAnotherBtn: string;
+  authHeading: string;
+  authSub: string;
+  loginBtn: string;
+  signupBtn: string;
+  changePhotoBtn: string;
+  invalidImageError: string;
+  submitError: string;
+  categories: Record<IssueCategory, string>;
+  deptFallback: string;
+  foundSentPattern: (catLabel: string, dept: string) => string;
+}
+
+const TRANSLATIONS: Record<LangCode, ReportStrings> = {
+  en: {
+    pageTitle: 'Report a problem',
+    takePhoto: 'Take a photo',
+    chooseGallery: 'Choose from gallery',
+    previewAlt: 'Photo of the problem',
+    sendBtn: 'Send',
+    retakeBtn: 'Retake',
+    allowLocationLine: 'Please allow location',
+    allowLocationBtn: 'Allow location',
+    tapMapHint: 'Tap on the map to mark the spot',
+    addNoteToggle: 'Add a note (optional)',
+    notePlaceholder: 'Say or type what is wrong...',
+    speakBtn: 'Speak',
+    listeningBtn: 'Listening... Tap to stop',
+    micUnsupported: 'Voice typing is not supported on this browser.',
+    stepSending: 'Sending photo',
+    stepChecking: 'AI is checking',
+    stepDone: 'Done',
+    duplicateMsg: 'Others reported this too. We made it a priority.',
+    needsReviewMsg: 'Received. Our team will check it.',
+    fallbackSavedMsg: 'Saved. An admin will review it.',
+    trackBtn: 'Track my complaint',
+    reportAnotherBtn: 'Report another',
+    authHeading: 'Sign in to send your photo',
+    authSub: 'Your photo is saved and will stay right here.',
+    loginBtn: 'Log in',
+    signupBtn: 'Sign up',
+    changePhotoBtn: 'Choose another photo',
+    invalidImageError: 'Please choose an image file.',
+    submitError: 'Could not send right now. Please try again.',
+    categories: {
+      pothole: 'Pothole',
+      garbage: 'Garbage',
+      streetlight: 'Broken streetlight',
+      water_leak: 'Water leak',
+      drainage: 'Blocked drain',
+      other: 'City issue',
+    },
+    deptFallback: 'City Maintenance',
+    foundSentPattern: (catLabel, dept) => `${catLabel} found. Sent to ${dept}.`,
+  },
+  hi: {
+    pageTitle: 'समस्या की रिपोर्ट करें',
+    takePhoto: 'फ़ोटो खींचें',
+    chooseGallery: 'गैलरी से चुनें',
+    previewAlt: 'समस्या की फ़ोटो',
+    sendBtn: 'भेजें',
+    retakeBtn: 'दोबारा लें',
+    allowLocationLine: 'कृपया लोकेशन की अनुमति दें',
+    allowLocationBtn: 'लोकेशन चालू करें',
+    tapMapHint: 'जगह चुनने के लिए मैप पर टैप करें',
+    addNoteToggle: 'नोट जोड़ें (ज़रूरी नहीं)',
+    notePlaceholder: 'बोलकर या लिखकर बताएं...',
+    speakBtn: 'बोलें',
+    listeningBtn: 'सुन रहे हैं... रोकने के लिए दबाएं',
+    micUnsupported: 'इस ब्राउज़र में बोलकर लिखना उपलब्ध नहीं है।',
+    stepSending: 'फ़ोटो भेजी जा रही है',
+    stepChecking: 'AI जांच कर रहा है',
+    stepDone: 'हो गया',
+    duplicateMsg: 'अन्य लोगों ने भी इसकी रिपोर्ट की है। हमने इसे प्राथमिकता दी है।',
+    needsReviewMsg: 'प्राप्त हो गया। हमारी टीम इसकी जांच करेगी।',
+    fallbackSavedMsg: 'सहेजा गया। एडमिन इसकी जांच करेंगे।',
+    trackBtn: 'मेरी शिकायत देखें',
+    reportAnotherBtn: 'एक और रिपोर्ट करें',
+    authHeading: 'फ़ोटो भेजने के लिए साइन इन करें',
+    authSub: 'आपकी फ़ोटो सुरक्षित है और यहीं रहेगी।',
+    loginBtn: 'लॉग इन करें',
+    signupBtn: 'साइन अप करें',
+    changePhotoBtn: 'दूसरी फ़ोटो चुनें',
+    invalidImageError: 'कृपया एक फ़ोटो चुनें।',
+    submitError: 'अभी भेजा नहीं जा सका। कृपया फिर कोशिश करें।',
+    categories: {
+      pothole: 'गड्ढा',
+      garbage: 'कचरा',
+      streetlight: 'खराब स्ट्रीटलाइट',
+      water_leak: 'पानी का रिसाव',
+      drainage: 'जाम नाली',
+      other: 'शहरी समस्या',
+    },
+    deptFallback: 'नगर रखरखाव विभाग',
+    foundSentPattern: (catLabel, dept) => `${catLabel} मिला। ${dept} को भेजा गया।`,
+  },
+  te: {
+    pageTitle: 'సమస్యను నివేదించండి',
+    takePhoto: 'ఫోటో తీయండి',
+    chooseGallery: 'గ్యాలరీ నుండి ఎంచుకోండి',
+    previewAlt: 'సమస్య ఫోటో',
+    sendBtn: 'పంపండి',
+    retakeBtn: 'మళ్లీ తీయండి',
+    allowLocationLine: 'దయచేసి లొకేషన్ అనుమతించండి',
+    allowLocationBtn: 'లొకేషన్ అనుమతించు',
+    tapMapHint: 'స్థలాన్ని గుర్తించడానికి మ్యాప్‌పై నొక్కండి',
+    addNoteToggle: 'నోట్ జోడించండి (ఐచ్ఛికం)',
+    notePlaceholder: 'మాట్లాడి లేదా టైప్ చేసి చెప్పండి...',
+    speakBtn: 'మాట్లాడండి',
+    listeningBtn: 'వింటున్నాము... ఆపడానికి నొక్కండి',
+    micUnsupported: 'ఈ బ్రౌజర్‌లో వాయిస్ టైపింగ్ అందుబాటులో లేదు.',
+    stepSending: 'ఫోటో పంపుతోంది',
+    stepChecking: 'AI పరిశీలిస్తోంది',
+    stepDone: 'పూర్తయింది',
+    duplicateMsg: 'ఇతరులు కూడా దీనిని నివేదించారు. మేము దీనికి ప్రాధాన్యత ఇచ్చాము.',
+    needsReviewMsg: 'అందింది. మా బృందం దీనిని పరిశీలిస్తుంది.',
+    fallbackSavedMsg: 'సేవ్ అయింది. అడ్మిన్ దీనిని పరిశీలిస్తారు.',
+    trackBtn: 'నా ఫిర్యాదు చూడండి',
+    reportAnotherBtn: 'మరొకటి నివేదించండి',
+    authHeading: 'ఫోటో పంపడానికి సైన్ ఇన్ చేయండి',
+    authSub: 'మీ ఫోటో సేవ్ చేయబడింది, ఇక్కడే ఉంటుంది.',
+    loginBtn: 'లాగిన్',
+    signupBtn: 'సైన్ అప్',
+    changePhotoBtn: 'మరో ఫోటో ఎంచుకోండి',
+    invalidImageError: 'దయచేసి ఫోటో ఫైల్‌ను ఎంచుకోండి.',
+    submitError: 'ఇప్పుడు పంపలేకపోయాము. దయచేసి మళ్లీ ప్రయత్నించండి.',
+    categories: {
+      pothole: 'రోడ్డు గుంత',
+      garbage: 'చెత్త',
+      streetlight: 'వీధి దీపం సమస్య',
+      water_leak: 'నీటి లీకేజీ',
+      drainage: 'డ్రైనేజీ అడ్డుపడటం',
+      other: 'నగర సమస్య',
+    },
+    deptFallback: 'నగర నిర్వహణ విభాగం',
+    foundSentPattern: (catLabel, dept) => `${catLabel} గుర్తించబడింది. ${dept} కు పంపబడింది.`,
+  },
+};
+
+const SPEECH_LOCALE: Record<LangCode, string> = {
+  en: 'en-IN',
+  hi: 'hi-IN',
+  te: 'te-IN',
+};
+
+const LANG_BUTTONS: { code: LangCode; label: string }[] = [
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'हिन्दी' },
+  { code: 'te', label: 'తెలుగు' },
 ];
+
+function getInitialLanguage(): LangCode {
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'hi' || saved === 'te') return saved;
+  } catch {
+    // Ignore storage issues
+  }
+  return 'en';
+}
+
+interface PendingReportStorage {
+  photoDataUrl: string;
+  photoName: string;
+  note: string;
+}
 
 export function ReportPage() {
   const { session, loading: authLoading } = useAuth();
+
+  const [lang, setLang] = useState<LangCode>(getInitialLanguage);
+  const t = TRANSLATIONS[lang];
+
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [photoName, setPhotoName] = useState<string>('');
+  const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
-  const [voiceLanguage, setVoiceLanguage] = useState('');
-  const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
+
+  // Location state: hidden unless blocked, map shown only if retry still fails
   const [coords, setCoords] = useState<{ lat: number; lng: number }>(VIJAYAWADA_CENTER);
+  const [locationStage, setLocationStage] = useState<'ready' | 'blocked' | 'map'>('ready');
   const [locating, setLocating] = useState(false);
-  const [geoBlocked, setGeoBlocked] = useState(false);
-  const [locationMessage, setLocationMessage] = useState<string>(
-    'Detecting your location...',
-  );
-  const [error, setError] = useState<string>('');
-  const [analyzing, setAnalyzing] = useState(false);
-  const [activeStep, setActiveStep] = useState(0);
+
+  // Voice speech-to-text state
+  const [listening, setListening] = useState(false);
+  const [micMessage, setMicMessage] = useState('');
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  // Submission & result
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [progressStep, setProgressStep] = useState<0 | 1 | 2>(0);
   const [result, setResult] = useState<AIAnalysisResult | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
+  const speechWindow = typeof window !== 'undefined' ? (window as unknown as WindowWithSpeech) : null;
+  const speechSupported = Boolean(
+    speechWindow && (speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition),
+  );
+
+  // Persist language choice
+  function handleChangeLanguage(next: LangCode) {
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  // Restore pending photo after returning from login/signup
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_REPORT_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as PendingReportStorage;
+      if (parsed?.photoDataUrl) {
+        setPhotoPreview(parsed.photoDataUrl);
+        setPhotoName(parsed.photoName || 'photo.jpg');
+        if (parsed.note) {
+          setNote(parsed.note);
+          setNoteOpen(true);
+        }
+      }
+    } catch {
+      // Ignore malformed cache
+    }
+  }, []);
+
+  // Keep pending photo synced in sessionStorage until submitted or retaken
+  useEffect(() => {
+    try {
+      if (photoPreview && !result) {
+        const payload: PendingReportStorage = {
+          photoDataUrl: photoPreview,
+          photoName,
+          note,
+        };
+        window.sessionStorage.setItem(PENDING_REPORT_KEY, JSON.stringify(payload));
+      } else {
+        window.sessionStorage.removeItem(PENDING_REPORT_KEY);
+      }
+    } catch {
+      // Ignore quota errors on very large photos
+    }
+  }, [photoPreview, photoName, note, result]);
+
+  // Silent automatic geolocation detection on mount
   useEffect(() => {
     if (!('geolocation' in navigator)) {
-      setGeoBlocked(true);
-      setLocationMessage(
-        'Location detection unavailable. Tap anywhere on the map to place a pin.',
-      );
+      setLocationStage('blocked');
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCoords({
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        });
+        setLocationStage('ready');
+      },
+      () => {
+        setLocationStage('blocked');
+      },
+      { enableHighAccuracy: true, timeout: 6000 },
+    );
+
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  function handleAllowLocationRetry() {
+    if (!('geolocation' in navigator)) {
+      setLocationStage('map');
       return;
     }
 
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const next = {
+        setCoords({
           lat: Number(pos.coords.latitude.toFixed(5)),
           lng: Number(pos.coords.longitude.toFixed(5)),
-        };
-        setCoords(next);
-        setGeoBlocked(false);
+        });
+        setLocationStage('ready');
         setLocating(false);
-        setLocationMessage(`Auto-detected GPS (${next.lat}, ${next.lng}). Tap map to adjust.`);
       },
       () => {
         setLocating(false);
-        setGeoBlocked(true);
-        setCoords(VIJAYAWADA_CENTER);
-        setLocationMessage(
-          'Location access blocked or unavailable — tap the map below to place your pin.',
-        );
+        setLocationStage('map');
       },
       { enableHighAccuracy: true, timeout: 6000 },
     );
-  }, []);
+  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      setError('Please select a valid image file (JPG, PNG, or WebP).');
+      setError(t.invalidImageError);
       return;
     }
 
     setError('');
     setPhotoFile(file);
     setPhotoName(file.name);
+
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -110,70 +409,86 @@ export function ReportPage() {
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   }
 
-  function handleUseSample(idx: number) {
-    const sample = SAMPLE_UPLOAD_SCENES[idx];
-    if (!sample) return;
+  function handleToggleSpeech() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    if (!speechWindow) return;
+    const SpeechCtor = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      setMicMessage(t.micUnsupported);
+      return;
+    }
+
+    try {
+      setMicMessage('');
+      const recognition = new SpeechCtor();
+      recognition.lang = SPEECH_LOCALE[lang];
+      recognition.continuous = true;
+      recognition.interimResults = false;
+
+      recognition.onresult = (ev) => {
+        let spoken = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          if (ev.results[i].isFinal) {
+            spoken += `${ev.results[i][0]?.transcript ?? ''} `;
+          }
+        }
+        const cleaned = spoken.trim();
+        if (cleaned) {
+          setNote((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
+        }
+      };
+
+      recognition.onerror = () => {
+        setListening(false);
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+      };
+
+      recognition.start();
+      recognitionRef.current = recognition;
+      setListening(true);
+    } catch {
+      setListening(false);
+      setMicMessage(t.micUnsupported);
+    }
+  }
+
+  function handleRetake() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+    }
     setPhotoFile(null);
-    setPhotoPreview(sample.photoUrl);
-    setPhotoName(`${sample.label}.svg`);
-    if (!note.trim()) {
-      setNote(sample.note);
-    }
+    setPhotoPreview('');
+    setPhotoName('');
     setError('');
-  }
-
-  function handleTranscriptAppend(chunk: string) {
-    setNote((prev) => (prev.trim() ? `${prev.trim()} ${chunk}` : chunk));
-  }
-
-  function handleUseMyLocation() {
-    if (!('geolocation' in navigator)) {
-      setGeoBlocked(true);
-      setLocationMessage(
-        'Browser geolocation is unavailable. Tap anywhere on the map to place a pin.',
-      );
-      return;
+    try {
+      window.sessionStorage.removeItem(PENDING_REPORT_KEY);
+    } catch {
+      // Ignore
     }
-
-    setLocating(true);
-    setLocationMessage('Fetching your GPS coordinates...');
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const next = {
-          lat: Number(pos.coords.latitude.toFixed(5)),
-          lng: Number(pos.coords.longitude.toFixed(5)),
-        };
-        setCoords(next);
-        setGeoBlocked(false);
-        setLocating(false);
-        setLocationMessage(`GPS locked at ${next.lat}, ${next.lng}. Tap map to adjust.`);
-      },
-      () => {
-        setLocating(false);
-        setGeoBlocked(true);
-        setCoords(VIJAYAWADA_CENTER);
-        setLocationMessage(
-          'Location permission declined or unavailable. Tap the map to place your pin.',
-        );
-      },
-      { enableHighAccuracy: true, timeout: 7000 },
-    );
   }
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!photoPreview) {
-      setError('Please upload a photo, take a camera snapshot, or pick a sample photo first.');
-      return;
+  async function handleSend() {
+    if (!photoPreview) return;
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
     }
 
     setError('');
-    setResult(null);
-    setAnalyzing(true);
-    setActiveStep(0);
+    setSubmitting(true);
+    setProgressStep(0); // Sending photo
 
     try {
       const analysis = await submitComplaint(
@@ -183,479 +498,389 @@ export function ReportPage() {
           note,
           lat: coords.lat,
           lng: coords.lng,
-          voiceLanguage: voiceLanguage || undefined,
-          voiceAudioUrl: voiceAudioUrl || undefined,
         },
-        (stageIdx) => setActiveStep(stageIdx),
+        (stageIdx) => {
+          if (stageIdx === 0) setProgressStep(0);
+          else setProgressStep(1); // AI is checking
+        },
       );
+
+      setProgressStep(2); // Done
+      await new Promise((r) => window.setTimeout(r, 450));
       setResult(analysis);
+      try {
+        window.sessionStorage.removeItem(PENDING_REPORT_KEY);
+      } catch {
+        // Ignore
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Something went wrong while saving your report. Please try again.',
-      );
+      console.error('[CivicPulse Report] Submission failed:', err);
+      setError(t.submitError);
     } finally {
-      setAnalyzing(false);
+      setSubmitting(false);
     }
   }
 
-  function handleReset() {
+  function handleReportAnother() {
     setResult(null);
     setPhotoFile(null);
     setPhotoPreview('');
     setPhotoName('');
     setNote('');
-    setVoiceLanguage('');
-    setVoiceAudioUrl('');
+    setNoteOpen(false);
     setError('');
-    setActiveStep(0);
+    setProgressStep(0);
   }
 
+  const progressItems = [
+    { label: t.stepSending, icon: Upload },
+    { label: t.stepChecking, icon: Cpu },
+    { label: t.stepDone, icon: CheckCircle2 },
+  ];
+
+  const resolvedCategory: IssueCategory = result?.category ?? 'other';
+  const categoryText = t.categories[resolvedCategory] ?? t.categories.other;
+  const departmentText = result?.department || t.deptFallback;
+
   return (
-    <div className="min-h-[calc(100dvh-4rem)] bg-gradient-to-b from-teal-50/50 via-white to-slate-50 px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-4xl">
-        <div className="mb-8">
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-teal-200 bg-white px-3 py-1 text-xs font-semibold text-civic-primary shadow-sm">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            AI Vision &amp; Multilingual Voice Triage
-          </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-civic-navy sm:text-4xl">
-            Report a civic issue
+    <div className="min-h-[calc(100dvh-4rem)] bg-gradient-to-b from-teal-50/70 via-white to-slate-50 px-4 py-6 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-xl">
+        {/* Top Language Switcher */}
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-extrabold tracking-tight text-civic-navy sm:text-3xl">
+            {t.pageTitle}
           </h1>
-          <p className="mt-2 text-sm text-slate-600 sm:text-base">
-            Upload a photo, record a voice description in any language below it, and pin the spot.
-          </p>
+
+          <div
+            className="inline-flex rounded-2xl border border-slate-200 bg-white p-1 shadow-sm"
+            role="group"
+            aria-label="Language"
+          >
+            {LANG_BUTTONS.map((item) => {
+              const active = lang === item.code;
+              return (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => handleChangeLanguage(item.code)}
+                  className={`min-h-[40px] rounded-xl px-3 text-xs font-bold transition sm:text-sm ${
+                    active
+                      ? 'bg-civic-navy text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {authLoading ? (
-          <div className="h-64 animate-pulse rounded-3xl border border-slate-200 bg-white p-8" />
-        ) : !session ? (
-          <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-soft sm:p-12">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-civic-primary">
-              <Lock className="h-7 w-7" aria-hidden="true" />
-            </div>
-            <h2 className="text-2xl font-extrabold text-civic-navy">Sign in to report an issue</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-              Your reports are stored securely under your citizen account so you can track
-              verification and municipal resolution in real time.
-            </p>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <Link
-                to="/login"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-civic-primary px-6 text-sm font-semibold text-white hover:bg-civic-primaryDark"
-              >
-                Login
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-              <Link
-                to="/signup"
-                className="inline-flex min-h-[48px] items-center rounded-xl border border-slate-200 px-6 text-sm font-semibold text-civic-navy hover:bg-slate-50"
-              >
-                Create account
-              </Link>
-            </div>
+        {/* Hidden file inputs: camera vs gallery */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileChange}
+          className="sr-only"
+          aria-label={t.takePhoto}
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleFileChange}
+          className="sr-only"
+          aria-label={t.chooseGallery}
+        />
+
+        {error ? (
+          <div
+            role="alert"
+            className="mb-5 flex items-center gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-base font-semibold text-red-900"
+          >
+            <AlertTriangle className="h-6 w-6 shrink-0 text-red-600" aria-hidden="true" />
+            <span>{error}</span>
           </div>
-        ) : analyzing ? (
+        ) : null}
+
+        {/* SCREEN A: Animated Progress */}
+        {submitting ? (
           <section
             aria-live="polite"
-            aria-label="AI analysis progress"
-            className="animate-fade-up rounded-3xl border border-teal-200 bg-white p-8 shadow-soft"
+            className="animate-fade-up rounded-3xl border border-teal-200 bg-white p-6 shadow-soft sm:p-10"
           >
-            <div className="mx-auto max-w-lg text-center">
-              <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-50 text-civic-primary">
-                <Loader2 className="h-8 w-8 animate-spin" aria-hidden="true" />
-              </div>
-              <h2 className="text-2xl font-extrabold text-civic-navy">
-                AI is analyzing your complaint
-              </h2>
-              <p className="mt-2 text-sm text-slate-600">
-                Running Vision Agent, Validator, Duplicate Detector, and Priority Scorer...
-              </p>
+            <div className="space-y-4">
+              {progressItems.map((step, idx) => {
+                const Icon = step.icon;
+                const isDone = idx < progressStep || (progressStep === 2 && idx === 2);
+                const isCurrent = idx === progressStep && progressStep < 2;
 
-              <ol className="mt-8 space-y-3 text-left">
-                {ANALYSIS_STEPS.map((label, idx) => {
-                  const isDone = idx < activeStep;
-                  const isCurrent = idx === activeStep;
-                  return (
-                    <li
-                      key={label}
-                      className={`flex items-center justify-between rounded-2xl border px-4 py-3.5 transition ${
-                        isCurrent
-                          ? 'border-teal-300 bg-teal-50/70 text-civic-navy'
-                          : isDone
-                            ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
-                            : 'border-slate-200 bg-slate-50/70 text-slate-400'
+                return (
+                  <div
+                    key={step.label}
+                    className={`flex min-h-[72px] items-center gap-4 rounded-2xl border-2 px-5 py-4 transition ${
+                      isDone
+                        ? 'border-emerald-400 bg-emerald-50 text-emerald-950'
+                        : isCurrent
+                          ? 'border-civic-primary bg-teal-50 text-civic-navy'
+                          : 'border-slate-200 bg-slate-50 text-slate-400'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+                        isDone
+                          ? 'bg-emerald-600 text-white'
+                          : isCurrent
+                            ? 'animate-pulse bg-civic-primary text-white'
+                            : 'bg-slate-200 text-slate-500'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        {isDone ? (
-                          <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
-                        ) : isCurrent ? (
-                          <Loader2
-                            className="h-5 w-5 animate-spin text-civic-primary"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <span className="h-5 w-5 rounded-full border-2 border-slate-300" />
-                        )}
-                        <span className="text-sm font-semibold">{label}</span>
-                      </div>
-                      <span className="text-xs font-medium">
-                        {isDone ? 'Complete' : isCurrent ? 'Running...' : 'Queued'}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
+                      <Icon className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <span className="text-lg font-extrabold sm:text-xl">{step.label}</span>
+                  </div>
+                );
+              })}
             </div>
           </section>
         ) : result ? (
+          /* SCREEN B: Big Friendly Result Card */
           <section
             aria-live="polite"
-            className="animate-fade-up space-y-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-soft sm:p-8"
+            className="animate-fade-up space-y-6 rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-soft sm:p-8"
           >
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-              <div>
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-                    {result.edgeFunctionFailed
-                      ? 'Saved to database'
-                      : `Analysis Complete${
-                          typeof result.confidence === 'number'
-                            ? ` · ${Math.round(result.confidence * 100)}% confidence`
-                            : ''
-                        }`}
-                  </span>
-                </div>
-                <h2 className="text-2xl font-extrabold text-civic-navy">
-                  Complaint #{result.complaint.id.slice(0, 8)}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Submit another
-              </button>
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-teal-50 text-civic-primary">
+              <CategoryIcon category={resolvedCategory} className="h-11 w-11 text-civic-primary" />
             </div>
 
+            <h2 className="text-2xl font-extrabold leading-snug text-civic-navy sm:text-3xl">
+              {t.foundSentPattern(categoryText, departmentText)}
+            </h2>
+
             {result.edgeFunctionFailed ? (
-              <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-amber-900">
-                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-bold">Saved. An admin will review it.</p>
-                  <p className="mt-0.5 text-xs text-amber-800">
-                    Your photo and location were saved to Supabase, and the automated triage service
-                    could not complete right now.
-                  </p>
-                </div>
+              <div className="flex items-center justify-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-base font-bold text-amber-950">
+                <ShieldAlert className="h-6 w-6 shrink-0 text-amber-600" aria-hidden="true" />
+                <span>{t.fallbackSavedMsg}</span>
+              </div>
+            ) : result.needsReview ? (
+              <div className="flex items-center justify-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-base font-bold text-amber-950">
+                <ShieldAlert className="h-6 w-6 shrink-0 text-amber-600" aria-hidden="true" />
+                <span>{t.needsReviewMsg}</span>
               </div>
             ) : null}
 
             {!result.edgeFunctionFailed && result.isDuplicate ? (
-              <div className="flex items-start gap-3 rounded-2xl border border-teal-200 bg-teal-50/90 p-4 text-teal-950">
-                <GitMerge className="mt-0.5 h-5 w-5 shrink-0 text-civic-primary" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-bold">
-                    This matches an existing report, so priority increased.
-                  </p>
-                  <p className="mt-0.5 text-xs text-teal-800">
-                    Linked to incident cluster {result.incidentId ? `#${result.incidentId.slice(0, 8)}` : ''}.
-                  </p>
-                </div>
+              <div className="flex items-center justify-center gap-3 rounded-2xl border border-teal-300 bg-teal-50 p-4 text-base font-bold text-teal-950">
+                <Sparkles className="h-6 w-6 shrink-0 text-civic-primary" aria-hidden="true" />
+                <span>{t.duplicateMsg}</span>
               </div>
             ) : null}
 
-            {!result.edgeFunctionFailed && result.needsReview ? (
-              <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-amber-900">
-                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-bold">Sent for human review.</p>
-                  <p className="mt-0.5 text-xs text-amber-800">
-                    Our validator flagged this submission for quick moderator verification before
-                    dispatch.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            <div className="grid gap-6 md:grid-cols-12">
-              <div className="md:col-span-5">
-                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
-                  <img
-                    src={result.complaint.photo_url}
-                    alt="Submitted civic issue preview"
-                    className="aspect-video w-full object-cover"
-                  />
-                </div>
-                <p className="mt-2 text-xs text-slate-500">
-                  Pinned at {result.complaint.lat}, {result.complaint.lng}
-                </p>
-                {result.voiceAudioUrl ? (
-                  <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3">
-                    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-civic-navy">
-                      <Mic className="h-3.5 w-3.5 text-civic-primary" aria-hidden="true" />
-                      Voice note ({result.voiceLanguage || 'Audio'})
-                    </p>
-                    <audio controls src={result.voiceAudioUrl} className="h-9 w-full" />
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="space-y-4 md:col-span-7">
-                <div className="flex flex-wrap items-center gap-2">
-                  {result.category ? <CategoryBadge category={result.category} /> : null}
-                  {result.severity ? <SeverityBadge severity={result.severity} /> : null}
-                  <StatusBadge status={result.complaint.status} />
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    AI Description
-                  </h3>
-                  <p className="mt-1 text-sm leading-relaxed text-civic-navy">
-                    {result.description}
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-4">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <Building2 className="h-4 w-4 text-civic-primary" aria-hidden="true" />
-                    Department
-                  </div>
-                  <p className="mt-1 text-sm font-bold text-civic-navy">{result.department}</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-5">
-              <Link
-                to="/map"
-                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-civic-navy hover:bg-slate-50"
-              >
-                <MapPin className="h-4 w-4 text-civic-primary" aria-hidden="true" />
-                View on live map
-              </Link>
+            <div className="grid gap-3 pt-2 sm:grid-cols-2">
               <Link
                 to="/my-complaints"
-                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-civic-primary px-5 text-sm font-semibold text-white hover:bg-civic-primaryDark"
+                className="flex min-h-[60px] items-center justify-center gap-2 rounded-2xl bg-civic-primary px-5 text-base font-extrabold text-white shadow-sm transition hover:bg-civic-primaryDark"
               >
-                Track in My complaints
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                {t.trackBtn}
               </Link>
+              <button
+                type="button"
+                onClick={handleReportAnother}
+                className="flex min-h-[60px] items-center justify-center gap-2 rounded-2xl bg-slate-200 px-5 text-base font-extrabold text-civic-navy transition hover:bg-slate-300"
+              >
+                <RotateCcw className="h-5 w-5" aria-hidden="true" />
+                {t.reportAnotherBtn}
+              </button>
             </div>
           </section>
-        ) : (
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-6 rounded-3xl border border-slate-200/90 bg-white p-6 shadow-soft sm:p-8"
-          >
-            {error ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        ) : !photoPreview ? (
+          /* SCREEN C: Single Huge Friendly Screen with Two Big Buttons */
+          <section className="animate-fade-up grid gap-4">
+            <button
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              className="flex min-h-[156px] w-full flex-col items-center justify-center gap-3 rounded-3xl bg-civic-primary p-6 text-white shadow-soft transition hover:bg-civic-primaryDark active:scale-[0.99]"
+            >
+              <Camera className="h-14 w-14" aria-hidden="true" />
+              <span className="text-2xl font-extrabold tracking-tight">{t.takePhoto}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => galleryInputRef.current?.click()}
+              className="flex min-h-[136px] w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-slate-300 bg-white p-6 text-civic-navy shadow-card transition hover:border-civic-primary hover:bg-teal-50/40 active:scale-[0.99]"
+            >
+              <ImageIcon className="h-12 w-12 text-civic-primary" aria-hidden="true" />
+              <span className="text-xl font-extrabold tracking-tight">{t.chooseGallery}</span>
+            </button>
+          </section>
+        ) : !authLoading && !session ? (
+          /* SCREEN D: Short Auth Screen After Photo Chosen (Preserves Photo) */
+          <section className="animate-fade-up space-y-5 rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+              <img
+                src={photoPreview}
+                alt={t.previewAlt}
+                className="aspect-video w-full object-cover"
+              />
+            </div>
+
+            <div className="text-center">
+              <h2 className="text-2xl font-extrabold text-civic-navy">{t.authHeading}</h2>
+              <p className="mt-1 text-sm font-medium text-slate-600">{t.authSub}</p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Link
+                to="/login"
+                className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-civic-primary px-5 text-base font-extrabold text-white shadow-sm hover:bg-civic-primaryDark"
               >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
-                <span>{error}</span>
-              </div>
-            ) : null}
-
-            {/* 1. Photo Upload + Mobile Camera */}
-            <div>
-              <span className="mb-2 block text-sm font-bold text-civic-navy">
-                1. Issue photo <span className="text-red-500" aria-hidden="true">*</span>
-              </span>
-
-              <input
-                ref={fileInputRef}
-                id="issue-photo-upload"
-                name="photo"
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-              <input
-                ref={cameraInputRef}
-                id="issue-photo-camera"
-                name="camera"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-
-              {photoPreview ? (
-                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
-                  <img
-                    src={photoPreview}
-                    alt="Selected issue preview"
-                    className="aspect-video w-full object-cover"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
-                    <span className="truncate text-xs font-medium text-slate-600">
-                      {photoName || 'Captured photo ready for AI analysis'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="min-h-[40px] rounded-xl border border-slate-200 px-3 text-xs font-semibold text-civic-navy hover:bg-slate-50"
-                      >
-                        Replace photo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoFile(null);
-                          setPhotoPreview('');
-                          setPhotoName('');
-                        }}
-                        className="min-h-[40px] rounded-xl px-3 text-xs font-semibold text-red-600 hover:bg-red-50"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center transition hover:border-teal-300 hover:bg-teal-50/30">
-                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-civic-primary">
-                    <Upload className="h-6 w-6" aria-hidden="true" />
-                  </div>
-                  <p className="text-sm font-semibold text-civic-navy">
-                    Upload a photo or snap directly from your camera
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Supports JPG, PNG, WebP · Uploaded securely to Supabase Storage
-                  </p>
-
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-civic-primary px-4 text-sm font-semibold text-white shadow-sm hover:bg-civic-primaryDark"
-                    >
-                      <Upload className="h-4 w-4" aria-hidden="true" />
-                      Choose photo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-civic-navy hover:bg-slate-50"
-                    >
-                      <Camera className="h-4 w-4 text-civic-primary" aria-hidden="true" />
-                      Take photo
-                    </button>
-                  </div>
-
-                  <div className="mt-5 border-t border-slate-200/80 pt-4">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Or attach a test illustration
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {SAMPLE_UPLOAD_SCENES.map((sample, idx) => (
-                        <button
-                          key={sample.label}
-                          type="button"
-                          onClick={() => handleUseSample(idx)}
-                          className="min-h-[38px] rounded-full border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition hover:border-teal-300 hover:text-civic-primary"
-                        >
-                          {sample.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
+                <LogIn className="h-5 w-5" aria-hidden="true" />
+                {t.loginBtn}
+              </Link>
+              <Link
+                to="/signup"
+                className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-5 text-base font-extrabold text-civic-navy hover:bg-slate-50"
+              >
+                <UserPlus className="h-5 w-5 text-civic-primary" aria-hidden="true" />
+                {t.signupBtn}
+              </Link>
             </div>
 
-            {/* 2. Multilingual Voice Description + Note Box */}
-            <div className="space-y-4">
-              <span className="block text-sm font-bold text-civic-navy">
-                2. Voice or text description (optional)
-              </span>
-
-              <VoiceRecorder
-                onTranscriptAppend={handleTranscriptAppend}
-                onVoiceChange={({ languageLabel, audioUrl }) => {
-                  setVoiceLanguage(languageLabel);
-                  setVoiceAudioUrl(audioUrl);
-                }}
+            <button
+              type="button"
+              onClick={handleRetake}
+              className="flex min-h-[48px] w-full items-center justify-center rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100"
+            >
+              {t.changePhotoBtn}
+            </button>
+          </section>
+        ) : (
+          /* SCREEN E: Photo Preview + Green Send / Gray Retake + Blocked Location Fallback + Optional Note */
+          <section className="animate-fade-up space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-soft sm:p-6">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+              <img
+                src={photoPreview}
+                alt={t.previewAlt}
+                className="aspect-video w-full object-cover"
               />
-
-              <div>
-                <label htmlFor="issue-note" className="mb-1.5 block text-xs font-semibold text-slate-600">
-                  Complaint description (transcribed from voice or typed in any language)
-                </label>
-                <textarea
-                  id="issue-note"
-                  name="note"
-                  rows={3}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Describe nearby landmarks or hazards in any language..."
-                  className="w-full rounded-2xl border border-slate-300 bg-white p-3.5 text-civic-navy placeholder:text-slate-400 focus:border-civic-primary focus:outline-none focus:ring-2 focus:ring-teal-100"
-                />
-              </div>
             </div>
 
-            {/* 3. Location Section */}
-            <div>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="block text-sm font-bold text-civic-navy">
-                    3. Pin exact location
-                  </span>
-                  <p className="text-xs text-slate-500">{locationMessage}</p>
+            {/* Blocked location fallback ONLY when browser geolocation was blocked */}
+            {locationStage === 'blocked' ? (
+              <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 sm:flex-row">
+                <div className="flex items-center gap-2.5 text-base font-bold text-amber-950">
+                  <MapPin className="h-6 w-6 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span>{t.allowLocationLine}</span>
                 </div>
                 <button
                   type="button"
-                  onClick={handleUseMyLocation}
+                  onClick={handleAllowLocationRetry}
                   disabled={locating}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 text-xs font-semibold text-civic-primaryDark transition hover:bg-teal-100 disabled:opacity-60"
+                  className="min-h-[52px] w-full rounded-xl bg-amber-600 px-5 text-base font-extrabold text-white hover:bg-amber-700 disabled:opacity-60 sm:w-auto"
                 >
-                  <Crosshair className="h-4 w-4" aria-hidden="true" />
-                  {locating ? 'Locating...' : 'Use my location'}
+                  {t.allowLocationBtn}
                 </button>
               </div>
+            ) : null}
 
-              <div className="overflow-hidden rounded-2xl border border-slate-200">
-                <div className="h-64 w-full">
+            {/* Small tap map ONLY if Allow location still failed */}
+            {locationStage === 'map' ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-300">
+                <p className="bg-slate-100 px-4 py-2 text-center text-sm font-bold text-civic-navy">
+                  {t.tapMapHint}
+                </p>
+                <div className="h-52 w-full">
                   <LeafletMap
                     center={coords}
                     zoom={14}
                     interactivePin={coords}
-                    onSelectLocation={(next) => {
-                      setCoords(next);
-                      setLocationMessage(`Pin placed at ${next.lat}, ${next.lng}.`);
-                    }}
+                    onSelectLocation={(next) => setCoords(next)}
                   />
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-civic-navy">
-                    <MapPin className="h-3.5 w-3.5 text-civic-primary" aria-hidden="true" />
-                    Lat {coords.lat.toFixed(5)}, Lng {coords.lng.toFixed(5)}
-                  </span>
-                  <span>
-                    {geoBlocked ? 'Tap map to choose location' : 'Tap map to fine-tune pin'}
-                  </span>
-                </div>
               </div>
+            ) : null}
+
+            {/* Two Large Action Buttons: Green Send & Gray Retake */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleSend}
+                className="flex min-h-[64px] items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-4 text-xl font-extrabold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
+              >
+                <Send className="h-6 w-6" aria-hidden="true" />
+                {t.sendBtn}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRetake}
+                className="flex min-h-[64px] items-center justify-center gap-2.5 rounded-2xl bg-slate-200 px-4 text-xl font-extrabold text-slate-900 transition hover:bg-slate-300 active:scale-[0.99]"
+              >
+                <RotateCcw className="h-6 w-6" aria-hidden="true" />
+                {t.retakeBtn}
+              </button>
             </div>
 
-            <button
-              type="submit"
-              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-civic-primary px-6 py-3.5 text-base font-semibold text-white shadow-soft transition hover:bg-civic-primaryDark"
-            >
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
-              Submit &amp; Analyze with AI
-            </button>
-          </form>
+            {/* Small optional note toggle + speech-to-text mic */}
+            <div className="border-t border-slate-100 pt-3 text-center">
+              <button
+                type="button"
+                onClick={() => setNoteOpen((prev) => !prev)}
+                aria-expanded={noteOpen}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-civic-primary hover:bg-teal-50"
+              >
+                <span>{t.addNoteToggle}</span>
+                {noteOpen ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+
+              {noteOpen ? (
+                <div className="mt-3 space-y-2.5 text-left">
+                  <textarea
+                    rows={3}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder={t.notePlaceholder}
+                    className="w-full rounded-2xl border border-slate-300 bg-white p-3.5 text-base text-civic-navy placeholder:text-slate-400 focus:border-civic-primary focus:outline-none focus:ring-2 focus:ring-teal-100"
+                  />
+
+                  {speechSupported ? (
+                    <button
+                      type="button"
+                      onClick={handleToggleSpeech}
+                      className={`flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-base font-bold transition ${
+                        listening
+                          ? 'bg-red-600 text-white hover:bg-red-700'
+                          : 'border border-teal-300 bg-teal-50 text-civic-primaryDark hover:bg-teal-100'
+                      }`}
+                    >
+                      {listening ? (
+                        <>
+                          <MicOff className="h-5 w-5" aria-hidden="true" />
+                          {t.listeningBtn}
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-5 w-5" aria-hidden="true" />
+                          {t.speakBtn}
+                        </>
+                      )}
+                    </button>
+                  ) : null}
+
+                  {micMessage ? (
+                    <p className="text-xs font-medium text-slate-500">{micMessage}</p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </section>
         )}
       </div>
     </div>

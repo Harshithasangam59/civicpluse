@@ -324,6 +324,50 @@ export async function getMyComplaints(): Promise<ComplaintRow[]> {
   return (data ?? []) as ComplaintRow[];
 }
 
+export async function deleteMyComplaint(
+  complaint: Pick<ComplaintRow, 'id' | 'photo_url'>,
+): Promise<void> {
+  const client = getSupabaseClient();
+  const { data: userData, error: userError } = await client.auth.getUser();
+
+  if (userError || !userData.user) {
+    if (userError) logSupabaseError('auth.getUser in deleteMyComplaint', userError);
+    throw new Error('Please sign in to delete your complaint.');
+  }
+
+  const { data, error } = await client
+    .from('complaints')
+    .delete()
+    .eq('id', complaint.id)
+    .eq('user_id', userData.user.id)
+    .select('id');
+
+  if (error) {
+    logSupabaseError(`Failed to delete complaint ${complaint.id}`, error);
+    throw new Error(error.message || 'Could not delete complaint. Please try again.');
+  }
+
+  if (!data || data.length === 0) {
+    const msg =
+      'Complaint could not be deleted. Check that your Supabase RLS policy allows citizens to delete their own complaints.';
+    logSupabaseError(`Delete returned 0 rows for complaint ${complaint.id}`, msg);
+    throw new Error(msg);
+  }
+
+  // Best-effort cleanup of the uploaded photo in complaint-photos bucket
+  const marker = '/object/public/complaint-photos/';
+  const idx = complaint.photo_url.indexOf(marker);
+  if (idx !== -1) {
+    const objectPath = decodeURIComponent(complaint.photo_url.slice(idx + marker.length));
+    const { error: storageError } = await client.storage
+      .from('complaint-photos')
+      .remove([objectPath]);
+    if (storageError) {
+      logSupabaseError(`Non-blocking storage cleanup failed for ${objectPath}`, storageError);
+    }
+  }
+}
+
 export async function submitComplaint(
   input: SubmitComplaintInput,
   onStage?: (stageIndex: number) => void,

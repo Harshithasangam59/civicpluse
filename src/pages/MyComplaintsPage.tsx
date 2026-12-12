@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Calendar, Lock, MapPin, Plus, RefreshCw } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  Loader2,
+  Lock,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import {
   CategoryBadge,
   SeverityBadge,
@@ -9,7 +18,7 @@ import {
 import { ComplaintTimeline } from '../components/ComplaintTimeline';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../components/States';
 import { useAuth } from '../hooks/useAuth';
-import { getMyComplaints } from '../lib/api';
+import { deleteMyComplaint, getMyComplaints } from '../lib/api';
 import type { ComplaintRow, ComplaintStatus } from '../types/civic';
 
 const STATUS_FILTERS: { value: 'all' | ComplaintStatus; label: string }[] = [
@@ -40,8 +49,11 @@ export function MyComplaintsPage() {
   const [complaints, setComplaints] = useState<ComplaintRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ComplaintStatus>('all');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadComplaints = useCallback(
     async (silent = false) => {
@@ -84,6 +96,24 @@ export function MyComplaintsPage() {
     if (statusFilter === 'all') return complaints;
     return complaints.filter((c) => c.status === statusFilter);
   }, [complaints, statusFilter]);
+
+  async function handleDelete(item: ComplaintRow) {
+    setDeletingId(item.id);
+    setActionError('');
+    try {
+      await deleteMyComplaint(item);
+      setComplaints((prev) => prev.filter((c) => c.id !== item.id));
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Could not delete this request. Please try again.',
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   return (
     <div className="min-h-[calc(100dvh-4rem)] bg-slate-50/70 px-4 py-10 sm:px-6 lg:px-8">
@@ -156,6 +186,12 @@ export function MyComplaintsPage() {
           </div>
         ) : (
           <>
+            {actionError ? (
+              <div className="mb-6">
+                <ErrorBanner message={actionError} onRetry={() => setActionError('')} />
+              </div>
+            ) : null}
+
             {/* Status Filter Chips */}
             <div
               className="mb-6 flex flex-wrap gap-2"
@@ -219,64 +255,121 @@ export function MyComplaintsPage() {
               />
             ) : (
               <div className="grid gap-6 md:grid-cols-2">
-                {filtered.map((item) => (
-                  <article
-                    key={item.id}
-                    className="animate-fade-up flex flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-soft"
-                  >
-                    <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
-                      <img
-                        src={item.photo_url}
-                        alt={`${item.category ?? 'Civic'} complaint`}
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                      />
-                      <div className="absolute left-3 top-3 flex items-center gap-2">
-                        <span className="rounded-full bg-civic-navy/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
-                          #{item.id.slice(0, 8)}
-                        </span>
-                      </div>
-                    </div>
+                {filtered.map((item) => {
+                  const isConfirming = confirmDeleteId === item.id;
+                  const isDeleting = deletingId === item.id;
 
-                    <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
-                      <div>
-                        <div className="mb-3 flex flex-wrap items-center gap-2">
-                          {item.category ? <CategoryBadge category={item.category} /> : null}
-                          <StatusBadge status={item.status} />
-                          {item.severity ? (
-                            <SeverityBadge severity={item.severity} showLabel={false} />
+                  return (
+                    <article
+                      key={item.id}
+                      className="animate-fade-up flex flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-soft"
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
+                        <img
+                          src={item.photo_url}
+                          alt={`${item.category ?? 'Civic'} complaint`}
+                          className="h-full w-full object-cover"
+                          loading="lazy"
+                        />
+                        <div className="absolute left-3 top-3 flex items-center gap-2">
+                          <span className="rounded-full bg-civic-navy/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+                            #{item.id.slice(0, 8)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
+                        <div>
+                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {item.category ? <CategoryBadge category={item.category} /> : null}
+                              <StatusBadge status={item.status} />
+                              {item.severity ? (
+                                <SeverityBadge severity={item.severity} showLabel={false} />
+                              ) : null}
+                            </div>
+
+                            {!isConfirming ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.id)}
+                                aria-label={`Delete complaint ${item.id.slice(0, 8)}`}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                Delete
+                              </button>
+                            ) : null}
+                          </div>
+
+                          {isConfirming ? (
+                            <div
+                              role="alertdialog"
+                              aria-label="Confirm delete raised request"
+                              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-900"
+                            >
+                              <span className="font-semibold">
+                                Delete this raised request?
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => handleDelete(item)}
+                                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-red-600 px-3 font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                                >
+                                  {isDeleting ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  {isDeleting ? 'Deleting...' : 'Confirm delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[36px] rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
                           ) : null}
+
+                          <p className="text-sm leading-relaxed text-civic-navy sm:text-[15px]">
+                            {item.ai_description ||
+                              item.note ||
+                              'Awaiting AI description summary.'}
+                          </p>
+
+                          <div className="mt-4 grid gap-1.5 text-xs text-slate-500">
+                            <div className="flex items-center gap-2">
+                              <MapPin
+                                className="h-3.5 w-3.5 shrink-0 text-civic-primary"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {item.lat.toFixed(4)}, {item.lng.toFixed(4)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                              <span>Submitted {formatShortDate(item.created_at)}</span>
+                            </div>
+                          </div>
                         </div>
 
-                        <p className="text-sm leading-relaxed text-civic-navy sm:text-[15px]">
-                          {item.ai_description ||
-                            item.note ||
-                            'Awaiting AI description summary.'}
-                        </p>
-
-                        <div className="mt-4 grid gap-1.5 text-xs text-slate-500">
-                          <div className="flex items-center gap-2">
-                            <MapPin
-                              className="h-3.5 w-3.5 shrink-0 text-civic-primary"
-                              aria-hidden="true"
-                            />
-                            <span>
-                              {item.lat.toFixed(4)}, {item.lng.toFixed(4)}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                            <span>Submitted {formatShortDate(item.created_at)}</span>
-                          </div>
+                        <div className="mt-5 border-t border-slate-100 pt-4">
+                          <ComplaintTimeline status={item.status} />
                         </div>
                       </div>
-
-                      <div className="mt-5 border-t border-slate-100 pt-4">
-                        <ComplaintTimeline status={item.status} />
-                      </div>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </>

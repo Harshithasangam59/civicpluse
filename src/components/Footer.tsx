@@ -38,13 +38,6 @@ export function Footer() {
             </Link>
           </div>
         </div>
-
-        <div className="mt-8 flex flex-col items-start justify-between gap-3 border-t border-slate-200/80 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center">
-          <p className="font-semibold text-civic-navy">Built for MindSprint 2K26</p>
-          <p>
-            Prototype powered by modular mock API (`src/lib/api.ts`) · Ready for Supabase integration.
-          </p>
-        </div>
       </div>
     </footer>
   );
